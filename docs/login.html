@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AutoClaw 网页登录</title>
+<style>
+ body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6fa;display:flex;justify-content:center;padding:32px 16px;margin:0}
+ .card{background:#fff;border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.08);max-width:480px;width:100%;padding:28px}
+ h1{font-size:20px;margin:0 0 6px}
+ p.sub{color:#666;font-size:13px;margin:0 0 18px}
+ .step{font-size:14px;color:#333;margin:10px 0;display:flex;gap:8px;align-items:flex-start;line-height:1.5}
+ .step .n{background:#4f6ef7;color:#fff;border-radius:50%;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;flex:none;margin-top:1px}
+ code{background:#f0f2f7;border-radius:4px;padding:0 4px;font-size:12px}
+ #captchaBox{margin:12px 0;padding:14px;border:1px dashed #ccd;border-radius:10px;display:none}
+ #captchaEle{min-height:44px}
+ button.primary{background:#4f6ef7;color:#fff;border:none;border-radius:10px;padding:12px 22px;font-size:15px;cursor:pointer;width:100%;margin-top:14px}
+ button.primary:disabled{background:#b9c0f4;cursor:not-allowed}
+ .msg{font-size:13px;margin-top:10px;min-height:18px;line-height:1.5}
+ .msg.ok{color:#1a9c5b}.msg.err{color:#d43c3c}.msg.warn{color:#c98a00}
+</style>
+</head>
+<body>
+<div class="card">
+ <h1>AutoClaw · <span id="vn">Google</span> 登录</h1>
+ <p class="sub">由 magpie 插件发起，全程在浏览器完成，不需要 SSH 隧道。</p>
+ <div id="steps">
+  <div class="step"><span class="n">1</span><span id="stepCaptcha">检查安全验证…</span></div>
+  <div id="captchaBox"><div id="captchaEle"></div></div>
+  <div class="step"><span class="n">2</span><span>点「继续授权」→ 跳转 <b id="vn2">Google</b> 授权页完成登录</span></div>
+  <div class="step"><span class="n">3</span><span>授权完浏览器会跳到 <code>localhost:18432</code>（打不开是正常的）：<b>复制地址栏整条 URL</b>，粘回 magpie 面板的输入框提交</span></div>
+ </div>
+ <button class="primary" id="goBtn" disabled>继续授权</button>
+ <div class="msg" id="msg"></div>
+</div>
+<script>
+const q = new URLSearchParams(location.search);
+const deviceId = q.get("device_id") || "";
+const vendor = q.get("vendor") === "zai" ? "zai" : "google";
+const vendorName = vendor === "zai" ? "z.ai" : "Google";
+const API = "https://autoglm-api.autoglm.ai";
+const APP_ID = "100003";
+const APP_KEY = "38d2391985e2369a5fb8227d8e6cd5e5";
+const PRODUCT = "autoclaw";
+const CHANNEL = "AutoClaw4";
+const CLIENT_VERSION = "1.18.1";
+const navigateUri = "http://localhost:18432/auth/callback-" + vendor;
+const HIDDEN_TRIGGER_ID = "__acHiddenTrigger";
+let receipt = "";
+
+document.getElementById("vn").textContent = vendorName;
+document.getElementById("vn2").textContent = vendorName;
+
+function msg(m, cls) {
+  const e = document.getElementById("msg");
+  e.textContent = m;
+  e.className = "msg " + (cls || "");
+}
+
+function randHex(n) {
+  const a = new Uint8Array(n);
+  crypto.getRandomValues(a);
+  return Array.from(a, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+/* ---- MD5 (UTF-8 string -> hex) ---- */
+function md5(str) {
+  const bytes = new TextEncoder().encode(str);
+  const len = bytes.length;
+  const bitLen = len * 8;
+  const pad = new Uint8Array((((len + 8) >> 6) + 1) << 6);
+  pad.set(bytes);
+  pad[len] = 0x80;
+  const dv = new DataView(pad.buffer);
+  dv.setUint32(pad.length - 8, bitLen >>> 0, true);
+  dv.setUint32(pad.length - 4, Math.floor(bitLen / 4294967296), true);
+  function add(x, y) {
+    const l = (x & 0xffff) + (y & 0xffff);
+    const m = (x >> 16) + (y >> 16) + (l >> 16);
+    return (m << 16) | (l & 0xffff);
+  }
+  function rol(n, c) { return (n << c) | (n >>> (32 - c)); }
+  function cmn(q, a, b, x, s, t) { return add(rol(add(add(a, q), add(x, t)), s), b); }
+  function ff(a, b, c, d, x, s, t) { return cmn((b & c) | (~b & d), a, b, x, s, t); }
+  function gg(a, b, c, d, x, s, t) { return cmn((b & d) | (c & ~d), a, b, x, s, t); }
+  function hh(a, b, c, d, x, s, t) { return cmn(b ^ c ^ d, a, b, x, s, t); }
+  function ii(a, b, c, d, x, s, t) { return cmn(c ^ (b | ~d), a, b, x, s, t); }
+  let a = 1732584193, b = -271733879, c = -1732584194, d = 271733878;
+  for (let i = 0; i < pad.length; i += 64) {
+    const M = [];
+    for (let j = 0; j < 16; j++) M[j] = dv.getUint32(i + j * 4, true);
+    const A = a, B = b, C = c, D = d;
+    a = ff(a, b, c, d, M[0], 7, -680876936); d = ff(d, a, b, c, M[1], 12, -389564586); c = ff(c, d, a, b, M[2], 17, 606105819); b = ff(b, c, d, a, M[3], 22, -1044525330);
+    a = ff(a, b, c, d, M[4], 7, -176418897); d = ff(d, a, b, c, M[5], 12, 1200080426); c = ff(c, d, a, b, M[6], 17, -1473231341); b = ff(b, c, d, a, M[7], 22, -45705983);
+    a = ff(a, b, c, d, M[8], 7, 1770035416); d = ff(d, a, b, c, M[9], 12, -1958414417); c = ff(c, d, a, b, M[10], 17, -42063); b = ff(b, c, d, a, M[11], 22, -1990404162);
+    a = ff(a, b, c, d, M[12], 7, 1804603682); d = ff(d, a, b, c, M[13], 12, -40341101); c = ff(c, d, a, b, M[14], 17, -1502002290); b = ff(b, c, d, a, M[15], 22, 1236535329);
+    a = gg(a, b, c, d, M[1], 5, -165796510); d = gg(d, a, b, c, M[6], 9, -1069501632); c = gg(c, d, a, b, M[11], 14, 643717713); b = gg(b, c, d, a, M[0], 20, -373897302);
+    a = gg(a, b, c, d, M[5], 5, -701558691); d = gg(d, a, b, c, M[10], 9, 38016083); c = gg(c, d, a, b, M[15], 14, -660478335); b = gg(b, c, d, a, M[4], 20, -405537848);
+    a = gg(a, b, c, d, M[9], 5, 568446438); d = gg(d, a, b, c, M[14], 9, -1019803690); c = gg(c, d, a, b, M[3], 14, -187363961); b = gg(b, c, d, a, M[8], 20, 1163531501);
+    a = gg(a, b, c, d, M[13], 5, -1444681467); d = gg(d, a, b, c, M[2], 9, -51403784); c = gg(c, d, a, b, M[7], 14, 1735328473); b = gg(b, c, d, a, M[12], 20, -1926607734);
+    a = hh(a, b, c, d, M[5], 4, -378558); d = hh(d, a, b, c, M[8], 11, -2022574463); c = hh(c, d, a, b, M[11], 16, 1839030562); b = hh(b, c, d, a, M[14], 23, -35309556);
+    a = hh(a, b, c, d, M[1], 4, -1530992060); d = hh(d, a, b, c, M[4], 11, 1272893353); c = hh(c, d, a, b, M[7], 16, -155497632); b = hh(b, c, d, a, M[10], 23, -1094730640);
+    a = hh(a, b, c, d, M[13], 4, 681279174); d = hh(d, a, b, c, M[0], 11, -358537222); c = hh(c, d, a, b, M[3], 16, -722521979); b = hh(b, c, d, a, M[6], 23, 76029189);
+    a = hh(a, b, c, d, M[9], 4, -640364487); d = hh(d, a, b, c, M[12], 11, -421815835); c = hh(c, d, a, b, M[15], 16, 530742520); b = hh(b, c, d, a, M[2], 23, -995338651);
+    a = ii(a, b, c, d, M[0], 6, -198630844); d = ii(d, a, b, c, M[7], 10, 1126891415); c = ii(c, d, a, b, M[14], 15, -1416354905); b = ii(b, c, d, a, M[5], 21, -57434055);
+    a = ii(a, b, c, d, M[12], 6, 1700485571); d = ii(d, a, b, c, M[3], 10, -1894986606); c = ii(c, d, a, b, M[10], 15, -1051523); b = ii(b, c, d, a, M[1], 21, -2054922799);
+    a = ii(a, b, c, d, M[8], 6, 1873313359); d = ii(d, a, b, c, M[15], 10, -30611744); c = ii(c, d, a, b, M[6], 15, -1560198380); b = ii(b, c, d, a, M[13], 21, 1309151649);
+    a = ii(a, b, c, d, M[4], 6, -145523070); d = ii(d, a, b, c, M[11], 10, -1120210379); c = ii(c, d, a, b, M[2], 15, 718787259); b = ii(b, c, d, a, M[9], 21, -343485551);
+    a = add(a, A); b = add(b, B); c = add(c, C); d = add(d, D);
+  }
+  function hex(v) {
+    let s = "";
+    for (let i = 0; i < 4; i++) s += ((v >> (i * 8)) & 0xff).toString(16).padStart(2, "0");
+    return s;
+  }
+  return hex(a) + hex(b) + hex(c) + hex(d);
+}
+
+function bizHeaders() {
+  const ts = String(Math.floor(Date.now() / 1000));
+  return {
+    "Content-Type": "application/json",
+    "Accept": "*/*",
+    "User-Agent": "AutoClaw/" + CLIENT_VERSION + " (linux-x64)",
+    "X-Version": CLIENT_VERSION,
+    "X-Tm": "linux",
+    "X-Product": PRODUCT,
+    "X-Auth-Appid": APP_ID,
+    "X-Auth-TimeStamp": ts,
+    "X-Auth-Sign": md5(APP_ID + "&" + ts + "&" + APP_KEY),
+    "X-Trace-Id": randHex(16),
+    "X-Lang": "zh-CN",
+    "X-Channel": CHANNEL
+  };
+}
+
+async function post(path, body) {
+  const r = await fetch(API + path, { method: "POST", headers: bizHeaders(), body: JSON.stringify(body || {}) });
+  const text = await r.text();
+  try { return JSON.parse(text); } catch (e) { return { code: -1, msg: "HTTP " + r.status + ": " + text.slice(0, 120) }; }
+}
+
+function ensureHiddenTrigger() {
+  let b = document.getElementById(HIDDEN_TRIGGER_ID);
+  if (!b) {
+    b = document.createElement("button");
+    b.id = HIDDEN_TRIGGER_ID;
+    b.type = "button";
+    b.tabIndex = -1;
+    b.setAttribute("aria-hidden", "true");
+    b.style.cssText = "position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden";
+    document.body.appendChild(b);
+  }
+}
+
+function loadCaptchaLib() {
+  return new Promise((resolve) => {
+    if (window.initAliyunCaptcha) { resolve(); return; }
+    const s = document.createElement("script");
+    s.src = "https://o.alicdn.com/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js";
+    s.async = true;
+    s.onload = () => resolve();
+    s.onerror = () => resolve();
+    document.head.appendChild(s);
+    setTimeout(() => resolve(), 10000);
+  });
+}
+
+let captchaReady = false;
+async function boot() {
+  if (!deviceId) {
+    msg("缺少 device_id 参数：请从 magpie 面板的 AutoClaw 登录入口发起，不要直接打开本页。", "err");
+    return;
+  }
+  let cfg = { enabled: false };
+  try {
+    const r = await post("/userapi/overseasv1/oauth-captcha-config", {});
+    if (r && r.code === 0 && r.data) cfg = r.data;
+  } catch (e) {}
+  if (cfg && cfg.enabled) {
+    document.getElementById("stepCaptcha").textContent = "请完成下方安全验证";
+    document.getElementById("captchaBox").style.display = "block";
+    window.AliyunCaptchaConfig = window.AliyunCaptchaConfig || { region: cfg.region || "ga", prefix: cfg.prefix || "sq51tr" };
+    msg("正在加载安全验证组件…", "warn");
+    await loadCaptchaLib();
+    if (!window.initAliyunCaptcha) {
+      msg("验证组件加载失败（网络/广告拦截），请刷新重试", "err");
+      return;
+    }
+    ensureHiddenTrigger();
+    window.initAliyunCaptcha({
+      SceneId: cfg.scene_id,
+      mode: "popup",
+      element: "#captchaEle",
+      button: "#" + HIDDEN_TRIGGER_ID,
+      captchaVerifyCallback: (params) => {
+        receipt = typeof params === "string" ? params
+          : (params && typeof params.captchaVerifyParam === "string" ? params.captchaVerifyParam : JSON.stringify(params || {}));
+        msg("滑块验证通过 ✓", "ok");
+        return { captchaResult: true };
+      },
+      onBizResultCallback: () => {},
+      getInstance: () => {},
+      slideStyle: { width: 320, height: 40 },
+      language: "cn",
+      onError: (err) => { msg("安全验证出错: " + ((err && err.message) || "") + "，请点击重试", "err"); }
+    });
+    msg("验证组件已就绪，正在弹出验证窗…", "warn");
+    setTimeout(() => { const b = document.getElementById(HIDDEN_TRIGGER_ID); if (b) b.click(); }, 2300);
+  } else {
+    document.getElementById("stepCaptcha").textContent = "无需安全验证 ✓";
+  }
+  captchaReady = true;
+  const btn = document.getElementById("goBtn");
+  btn.disabled = false;
+  btn.textContent = "继续授权";
+}
+
+document.getElementById("goBtn").addEventListener("click", async () => {
+  const btn = document.getElementById("goBtn");
+  if (!captchaReady) return;
+  btn.disabled = true;
+  btn.textContent = "正在获取授权页…";
+  try {
+    const body = { source_id: PRODUCT, device_id: deviceId, navigate_uri: navigateUri };
+    if (receipt) body.ali_captcha_verify_param = receipt;
+    const r = await post("/userapi/overseasv1/" + vendor + "-oauth-url", body);
+    if (r.code !== 0 || !r.data) {
+      msg("获取授权页失败: " + (r.msg || ("code " + r.code)), "err");
+      btn.disabled = false;
+      btn.textContent = "继续授权";
+      return;
+    }
+    const authorizeUrl = r.data.oauth_url || r.data.url || r.data.login_url || r.data.auth_url || r.data.verify_url || "";
+    if (!authorizeUrl) {
+      msg("上游未返回授权页地址", "err");
+      btn.disabled = false;
+      btn.textContent = "继续授权";
+      return;
+    }
+    btn.textContent = "正在跳转…";
+    location.href = authorizeUrl;
+  } catch (e) {
+    msg("获取授权页失败: " + e.message, "err");
+    btn.disabled = false;
+    btn.textContent = "继续授权";
+  }
+});
+
+boot().catch((e) => msg("初始化失败：" + e.message, "err"));
+</script>
+</body>
+</html>

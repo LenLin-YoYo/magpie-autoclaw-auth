@@ -1,0 +1,39 @@
+{
+  "name": "magpie-autoclaw-auth",
+  "version": "0.3.0",
+  "description": "AutoClaw (Zhipu) provider plugin for magpie — fork of @magpie-community/opencode-autoclaw-auth with browser-tab sign-in + paste-callback flow (public login page, no SSH tunnel)",
+  "type": "module",
+  "main": "./opencode.mjs",
+  "exports": {
+    ".": "./opencode2.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "opencode.mjs",
+    "opencode2.mjs",
+    "README.md",
+    "README.en.md",
+    "docs/login.html"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "magpie",
+    "autoclaw",
+    "zhipu",
+    "glm"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LenLin-YoYo/magpie-autoclaw-auth.git"
+  },
+  "magpie": {
+    "icon": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%234f6ef7'/%3E%3Ctext x='32' y='42' font-size='28' text-anchor='middle' fill='white' font-family='sans-serif'%3E%E8%9F%B9%3C/text%3E%3C/svg%3E",
+    "options": {
+      "signin": true,
+      "signinHour": null,
+      "signinOnUsage": false
+    }
+  }
+}
