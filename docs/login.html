@@ -38,7 +38,12 @@ const q = new URLSearchParams(location.search);
 const deviceId = q.get("device_id") || "";
 const vendor = q.get("vendor") === "zai" ? "zai" : "google";
 const vendorName = vendor === "zai" ? "z.ai" : "Google";
-const API = "https://autoglm-api.autoglm.ai";
+// 浏览器直连 autoglm-api.autoglm.ai 可能被网络阻断（Failed to fetch），
+// 优先走 Cloudflare Worker 中转，失败再回退直连。
+const API_ENDPOINTS = [
+  "https://autoclaw-login-proxy.ltaiziyao.workers.dev",
+  "https://autoglm-api.autoglm.ai"
+];
 const APP_ID = "100003";
 const APP_KEY = "38d2391985e2369a5fb8227d8e6cd5e5";
 const PRODUCT = "autoclaw";
@@ -135,9 +140,15 @@ function bizHeaders() {
 }
 
 async function post(path, body) {
-  const r = await fetch(API + path, { method: "POST", headers: bizHeaders(), body: JSON.stringify(body || {}) });
-  const text = await r.text();
-  try { return JSON.parse(text); } catch (e) { return { code: -1, msg: "HTTP " + r.status + ": " + text.slice(0, 120) }; }
+  let lastErr = null;
+  for (const base of API_ENDPOINTS) {
+    try {
+      const r = await fetch(base + path, { method: "POST", headers: bizHeaders(), body: JSON.stringify(body || {}) });
+      const text = await r.text();
+      try { return JSON.parse(text); } catch (e) { return { code: -1, msg: "HTTP " + r.status + ": " + text.slice(0, 120) }; }
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error("fetch failed");
 }
 
 function ensureHiddenTrigger() {
